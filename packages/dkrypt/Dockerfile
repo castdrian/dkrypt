@@ -1,4 +1,4 @@
-FROM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS ipadecrypt
+FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS ipadecrypt
 ARG IPADECRYPT_VERSION=v0.7.5
 RUN set -eu; \
   go mod download github.com/londek/ipadecrypt@${IPADECRYPT_VERSION}; \
@@ -11,7 +11,7 @@ RUN set -eu; \
   go test ./...; \
   go build -trimpath -o /go/bin/ipadecrypt ./cmd/ipadecrypt
 
-FROM rust:1.100.0-bookworm@sha256:ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2fb798f71d878833fea AS device-bridge
+FROM rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94 AS device-bridge
 WORKDIR /bridge
 COPY packages/device-bridge/Cargo.toml packages/device-bridge/Cargo.lock ./
 COPY packages/device-bridge/src ./src
@@ -19,7 +19,7 @@ ARG CARGO_AUDITABLE_VERSION=0.7.4
 RUN cargo install cargo-auditable --version ${CARGO_AUDITABLE_VERSION} --locked \
   && cargo auditable build --release --locked
 
-FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS netmuxd
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS netmuxd
 ARG NETMUXD_VERSION=v0.4.3
 ARG TARGETARCH=amd64
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl tar && rm -rf /var/lib/apt/lists/*
@@ -34,7 +34,7 @@ RUN set -eu; \
   tar --extract --file /tmp/netmuxd.tar.gz --directory /usr/local/bin; \
   chmod 0755 /usr/local/bin/netmuxd
 
-FROM rust:1.100.0-bookworm@sha256:ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2fb798f71d878833fea AS appstore-downloader
+FROM rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94 AS appstore-downloader
 WORKDIR /src
 COPY packages/appstore-core/Cargo.toml packages/appstore-core/LICENSE packages/appstore-core/UPSTREAM ./packages/appstore-core/
 COPY packages/appstore-core/src ./packages/appstore-core/src
@@ -44,7 +44,7 @@ COPY packages/appstore-downloader/tests ./packages/appstore-downloader/tests
 WORKDIR /src/packages/appstore-downloader
 RUN cargo test --locked && cargo build --release --locked
 
-FROM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4 AS fairplay-decrypt
+FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS fairplay-decrypt
 ARG FAIRPLAY_DECRYPT_REV=1bad106ee1698c6d9c483f67d898183ffa4c6eb3
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gcc libc6-dev make python3 python3-venv tar && rm -rf /var/lib/apt/lists/*
 RUN set -eu; \
@@ -60,7 +60,7 @@ RUN set -eu; \
   for item in credential.ios driver.ios trigger.ios static-key-table.bin core4-word-table.bin; do test -s "/opt/fairplay-decrypt/credential-retrieval/build/bundle/${item}"; done; \
   chmod 0755 /opt/fairplay-decrypt/credential-retrieval/build/bundle/*.ios
 
-FROM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4 AS web
+FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS web
 WORKDIR /web
 COPY packages/dkrypt/web/package.json packages/dkrypt/web/bun.lock ./
 RUN bun install --frozen-lockfile
@@ -69,7 +69,7 @@ ARG BUILD_REF=development
 ENV VITE_BUILD_REF=$BUILD_REF
 RUN bun run build
 
-FROM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4
+FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643
 WORKDIR /app
 ARG BUILD_REF=development
 ARG DEPLOYMENT_ID=local
