@@ -318,3 +318,50 @@ async fn bridge_process_drains_rpc_clients_and_stops_netmuxd_on_sigterm() {
     let _ = fs::remove_dir_all(&directory);
     result.expect("bridge process should drain RPC clients and stop netmuxd on SIGTERM");
 }
+
+#[tokio::test]
+async fn bridge_restarts_netmuxd_that_stays_alive_but_stops_answering() {
+    let directory = PathBuf::from(format!("/tmp/dkrypt-bridge-hung-mux-{}", Uuid::new_v4()));
+    let rpc_socket = directory.join("device-bridge.sock");
+    let mux_socket = directory.join("netmuxd.sock");
+    let pairing_store = directory.join("pairing");
+    let restart_counter = pairing_store.join("restarts");
+    let netmuxd = directory.join("netmuxd-fixture");
+    fs::create_dir_all(&pairing_store).expect("pairing store should be created");
+    fs::write(
+        &netmuxd,
+        "#!/bin/sh\nset -eu\nsocket=\nstore=\nwhile [ \"$#\" -gt 0 ]; do\n  if [ \"$1\" = \"--socket-path\" ]; then socket=$2; shift 2; elif [ \"$1\" = \"--plist-storage\" ]; then store=$2; shift 2; else shift; fi\ndone\nprintf x >> \"$store/restarts\"\n: > \"$socket\"\nexec sleep 30\n",
+    )
+    .expect("fixture executable should be written");
+    fs::set_permissions(&netmuxd, fs::Permissions::from_mode(0o700))
+        .expect("fixture executable should be executable");
+
+    let bridge_binary = std::env::var("CARGO_BIN_EXE_dkrypt-device-bridge")
+        .expect("Cargo should provide the device bridge binary path");
+    let mut bridge = Command::new(bridge_binary)
+        .env("DEVICE_BRIDGE_SOCKET", &rpc_socket)
+        .env("DEVICE_MUX_SOCKET", &mux_socket)
+        .env("DEVICE_PAIRING_STORE", &pairing_store)
+        .env("DEVICE_BRIDGE_SECRET", SECRET)
+        .env("NETMUXD_BIN", &netmuxd)
+        .env("NETMUXD_PROBE_INTERVAL_MS", "150")
+        .env("NETMUXD_PROBE_TIMEOUT_MS", "200")
+        .env("NETMUXD_PROBE_FAILURES", "2")
+        .spawn()
+        .expect("device bridge should start");
+
+    let result: Result<(), String> = async {
+        wait_for_file(&rpc_socket).await?;
+        wait_for_counter(&restart_counter, 2).await?;
+        let capabilities = request_capabilities(&rpc_socket).await?;
+        if capabilities["ok"] != Value::Bool(true) {
+            return Err("bridge RPC was not available after restarting a hung netmuxd".to_string());
+        }
+        Ok(())
+    }
+    .await;
+
+    stop_bridge(&mut bridge).await;
+    let _ = fs::remove_dir_all(&directory);
+    result.expect("bridge should restart a netmuxd that no longer answers");
+}
