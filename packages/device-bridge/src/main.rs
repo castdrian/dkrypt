@@ -30,7 +30,7 @@ use tokio::{
     process::{Child, Command},
     signal::unix::{SignalKind, signal},
     sync::{Mutex, RwLock, mpsc, oneshot, watch},
-    time::{Instant, sleep, timeout},
+    time::{Instant, MissedTickBehavior, interval_at, sleep, timeout},
 };
 use uuid::Uuid;
 
@@ -1273,6 +1273,46 @@ async fn stop_netmuxd_and_clear_socket(child: &mut Child, socket: &Path) {
     let _ = remove_socket_if_present(socket);
 }
 
+struct MuxLivenessProbe {
+    interval: Duration,
+    deadline: Duration,
+    failures_before_restart: u32,
+}
+
+impl MuxLivenessProbe {
+    fn from_env() -> Self {
+        Self {
+            interval: Duration::from_millis(env_u64("NETMUXD_PROBE_INTERVAL_MS", 30_000).max(100)),
+            deadline: Duration::from_millis(env_u64("NETMUXD_PROBE_TIMEOUT_MS", 5_000).max(100)),
+            failures_before_restart: env_u64("NETMUXD_PROBE_FAILURES", 3).clamp(1, 100) as u32,
+        }
+    }
+
+    fn ticker(&self) -> tokio::time::Interval {
+        let mut ticker = interval_at(Instant::now() + self.interval, self.interval);
+        ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        ticker
+    }
+}
+
+fn env_u64(name: &str, default: u64) -> u64 {
+    env::var(name)
+        .ok()
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or(default)
+}
+
+async fn mux_responds(socket: &Path, deadline: Duration) -> bool {
+    let addr = UsbmuxdAddr::UnixSocket(socket.to_string_lossy().to_string());
+    let probe = async {
+        let Ok(mut mux) = addr.connect(0).await else {
+            return false;
+        };
+        mux.get_devices().await.is_ok()
+    };
+    timeout(deadline, probe).await.unwrap_or(false)
+}
+
 fn netmuxd_restart_delay(consecutive_failures: u32) -> Duration {
     let exponent = consecutive_failures.saturating_sub(1).min(7);
     Duration::from_millis((250_u64 << exponent).min(30_000))
@@ -1296,6 +1336,7 @@ async fn supervise_netmuxd(
 ) {
     let mut consecutive_failures = 0_u32;
     let mut last_recovery = Instant::now() - Duration::from_secs(60);
+    let liveness = MuxLivenessProbe::from_env();
     loop {
         if shutdown.is_cancelled() {
             break;
@@ -1315,6 +1356,8 @@ async fn supervise_netmuxd(
                     };
                     match startup {
                         Ok(()) => {
+                            let mut liveness_ticker = liveness.ticker();
+                            let mut failed_probes = 0_u32;
                             let status = loop {
                                 tokio::select! {
                                     _ = shutdown.cancelled() => {
@@ -1338,6 +1381,23 @@ async fn supervise_netmuxd(
                                         eprintln!("netmuxd service connection stalled; restarting mux process");
                                         stop_netmuxd_and_clear_socket(&mut child, &socket).await;
                                         break Err("netmuxd service connection stalled".to_string());
+                                    }
+                                    _ = liveness_ticker.tick() => {
+                                        if mux_responds(&socket, liveness.deadline).await {
+                                            failed_probes = 0;
+                                            continue;
+                                        }
+                                        failed_probes += 1;
+                                        eprintln!(
+                                            "netmuxd liveness probe failed ({failed_probes}/{})",
+                                            liveness.failures_before_restart
+                                        );
+                                        if failed_probes < liveness.failures_before_restart {
+                                            continue;
+                                        }
+                                        eprintln!("netmuxd is running but unresponsive; restarting mux process");
+                                        stop_netmuxd_and_clear_socket(&mut child, &socket).await;
+                                        break Err("netmuxd stopped answering liveness probes".to_string());
                                     }
                                 }
                             };

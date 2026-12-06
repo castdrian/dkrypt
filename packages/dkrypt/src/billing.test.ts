@@ -162,7 +162,7 @@ describe('prepaid billing access codes', () => {
   test('grants one fixed access period, stores only a hash, and rejects reuse', () => {
     const previousSnapshot = exportBillingSnapshot();
     const userId = `gift-user-${crypto.randomUUID()}`;
-    const now = Date.parse('2026-10-25T12:00:00.000Z');
+    const now = Date.now();
 
     try {
       replaceBillingSnapshot({ customers: [], subscriptions: [] });
