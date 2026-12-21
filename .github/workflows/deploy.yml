@@ -375,6 +375,8 @@ jobs:
             jaeger:
               image: cr.jaegertracing.io/jaegertracing/jaeger:2.22.0
               container_name: dkrypt-jaeger
+              tmpfs:
+                - /tmp:size=64m,mode=1777
               restart: unless-stopped
               ports:
                 - 127.0.0.1:4318:4318
